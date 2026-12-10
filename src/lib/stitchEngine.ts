@@ -5,9 +5,9 @@
  * Reuses the existing requestOrchestrator pipeline for each file/section.
  */
 
-import type { StitchConfig, StitchFileResult, StitchSectionResult, AssertionResult } from './types';
+import type { StitchConfig, StitchFileResult, StitchSectionResult } from './types';
 import { stitchStore } from './stitchStore';
-import { isSectionFailed } from './sectionOutcome';
+import { isSectionFailed, extractAssertionResults, getResponseError } from './sectionOutcome';
 import { Editor, getSchema } from '@tiptap/core';
 
 /**
@@ -355,7 +355,7 @@ export async function runStitch(
               status: response?.status ?? response?.statusCode ?? response?.httpStatus ?? null,
               statusText: response?.statusText ?? response?.httpStatusText ?? null,
               duration: Date.now() - sectionStart,
-              error: response?.error || null,
+              error: getResponseError(response),
               assertions: assertionResults,
               requestInfo: {
                 method: reqMeta.method || response?.method || 'GET',
@@ -495,58 +495,6 @@ export async function runStitch(
   }
 
   return { matchedCount: runEntries.length };
-}
-
-/** Extract assertion results from a response object. */
-function extractAssertionResults(response: any): {
-  total: number;
-  passed: number;
-  failed: number;
-  results: AssertionResult[];
-} {
-  const results: AssertionResult[] = [];
-
-  // Simple assertions plugin stores results in metadata as { results, totalAssertions, ... }
-  const assertionData = response?.metadata?.assertionResults;
-  const assertionResults = Array.isArray(assertionData)
-    ? assertionData
-    : Array.isArray(assertionData?.results)
-      ? assertionData.results
-      : [];
-  for (const r of assertionResults) {
-    // Results have nested assertion object: { assertion: { description, field, operator, expectedValue }, passed, actualValue, error }
-    const assertion = r.assertion || {};
-    results.push({
-      description: assertion.description || r.description || '',
-      passed: r.passed ?? false,
-      operator: assertion.operator || r.operator,
-      actual: r.actualValue != null ? String(r.actualValue) : r.actual != null ? String(r.actual) : undefined,
-      expected: assertion.expectedValue != null ? String(assertion.expectedValue) : r.expected != null ? String(r.expected) : undefined,
-      error: r.error,
-    });
-  }
-
-  // Script assertions
-  const scriptAssertions = response?.metadata?.scriptAssertionResults;
-  if (Array.isArray(scriptAssertions)) {
-    for (const r of scriptAssertions) {
-      results.push({
-        description: r.message || r.description || '',
-        passed: r.passed ?? r.status === 'passed',
-        operator: r.operator,
-        actual: r.actual != null ? String(r.actual) : undefined,
-        expected: r.expected != null ? String(r.expected) : undefined,
-        error: r.error,
-      });
-    }
-  }
-
-  return {
-    total: results.length,
-    passed: results.filter((r) => r.passed).length,
-    failed: results.filter((r) => !r.passed).length,
-    results,
-  };
 }
 
 /** Returns blocks belonging to the section introduced by the separator with the given uid. */
