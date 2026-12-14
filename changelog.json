@@ -1,5 +1,15 @@
 [
   {
+    "version": "v1.4.9",
+    "date": "14/12/2026",
+    "title": "Failed Script Checks Fail the File",
+    "changes": {
+      "Fixed": [
+        "Files whose script checks fail are now marked as failed (#2)"
+      ]
+    }
+  },
+  {
     "version": "v1.4.8",
     "date": "05/10/2026",
     "title": "Assertions Decide Pass/Fail for Expected HTTP Errors",
