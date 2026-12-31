@@ -30,5 +30,14 @@ export const StitchHelp = () => (
         <li>Review the pass/fail breakdown, and past runs via history</li>
       </ol>
     </section>
+
+    <section>
+      <h4 className="font-semibold mb-2 text-text">Arazzo</h4>
+      <ul className="list-disc list-inside space-y-1 text-sm text-comment">
+        <li><strong>Import</strong> — right-click an Arazzo file and choose Import as Arazzo Workflow</li>
+        <li><strong>Export</strong> — use the export button next to Run</li>
+        <li>Anything that could not be converted is listed after each</li>
+      </ul>
+    </section>
   </div>
 );

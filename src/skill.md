@@ -85,6 +85,10 @@ Results open automatically in the right panel (or bottom panel, depending on res
 
 If a `.void` file contains `request-separator` nodes, each section is executed independently in order. Results are grouped per file → per section in the sidebar.
 
+### Arazzo Import and Export
+
+The app imports Arazzo 1.x workflow files (right-click the file → **Import as Arazzo Workflow...**) and exports a stitch block to Arazzo (export button next to Run). Both are app actions; no block attribute controls them. When asked to convert an Arazzo file by hand, write one `.void` file per step, with success criteria as an `assertions-table`, step outputs as a `runtime-variables` block, and a `stitch` block whose `fileOrder` lists the files in step order.
+
 ### Complete Example
 
 ```markdown

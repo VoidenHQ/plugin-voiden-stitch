@@ -87,6 +87,83 @@ interface EngineContext {
   tabId?: string;
 }
 
+/** Parse a file and fill in its linked files, linked blocks and inherited blocks. */
+async function prepareDoc(
+  content: string,
+  file: { source: string; relativePath: string },
+  { filesByPath, projectPath, schema, parseMarkdown }: {
+    filesByPath: Map<string, any>;
+    projectPath: string;
+    schema: any;
+    parseMarkdown: (markdown: string, schema: any) => any;
+  },
+): Promise<any> {
+  let docJson = parseMarkdown(content, schema);
+  if (!docJson?.content) throw new Error(`Failed to parse void file: ${file.source}`);
+
+  try {
+    docJson = await expandLinkedFilesForStitch(docJson, filesByPath, schema, parseMarkdown);
+  } catch (err) {
+    console.warn('[voiden-stitch] Failed to expand linked files for', file.relativePath, err);
+  }
+
+  try {
+    docJson = await expandLinkedBlocksForStitch(docJson, file.source, filesByPath, schema, parseMarkdown);
+  } catch (err) {
+    console.warn('[voiden-stitch] Failed to expand linked blocks for', file.relativePath, err);
+  }
+
+  try {
+    docJson = await injectInheritedBlocksForStitch(docJson, file.source, projectPath, parseMarkdown, schema);
+  } catch (err) {
+    console.warn('[voiden-stitch] Failed to inject inherited blocks for', file.relativePath, err);
+  }
+
+  // Mirror VoidenEditor.tsx's sanitizeDoc: ProseMirror hard-rejects any text
+  // node whose text is empty/whitespace-only ("Empty text nodes are not
+  // allowed"), and TipTap responds to that by silently discarding the whole
+  // document and falling back to a blank one — not just the offending node.
+  // The live editor always sanitizes parsed markdown before loading it for
+  // exactly this reason; this headless editor didn't, so any file whose
+  // markdown produced one blank text node anywhere lost its entire content
+  // (every request in it) without any visible error.
+  return sanitizeDoc(docJson);
+}
+
+/** The matched files in run order, as documents. Used to export a stitch without running it. */
+export async function loadStitchDocs(
+  config: StitchConfig,
+  currentFilePath: string,
+): Promise<Array<{ path: string; doc: any }>> {
+  const [{ voidenExtensions }, pluginsMod, { parseMarkdown }] = await Promise.all([
+    // @ts-ignore - Vite dynamic import
+    import(/* @vite-ignore */ '@/core/editors/voiden/extensions') as Promise<any>,
+    // @ts-ignore - Vite dynamic import
+    import(/* @vite-ignore */ '@/plugins') as Promise<any>,
+    // @ts-ignore - Vite dynamic import
+    import(/* @vite-ignore */ '@/core/editors/voiden/markdownConverter') as Promise<any>,
+  ]);
+  const pluginExtensions = pluginsMod.useEditorEnhancementStore?.getState?.()?.voidenExtensions || [];
+  const schema = getSchema([...voidenExtensions, ...pluginExtensions]);
+
+  const allFiles: any[] = (await (window as any).electron?.files?.getVoidFiles?.()) || [];
+  const projectPath = (await (window as any).electron?.state?.getProjects?.())?.activeProject || '';
+  const filesByPath = new Map<string, any>();
+  for (const f of allFiles) {
+    filesByPath.set(makeRelativePath(f.source, projectPath), f);
+    filesByPath.set(f.source, f);
+  }
+
+  const { files } = await discoverFiles(config, currentFilePath);
+  const docs: Array<{ path: string; doc: any }> = [];
+  for (const path of files) {
+    const file = filesByPath.get(path);
+    if (!file?.content) continue;
+    docs.push({ path, doc: await prepareDoc(file.content, { source: file.source, relativePath: path }, { filesByPath, projectPath, schema, parseMarkdown }) });
+  }
+  return docs;
+}
+
 export async function runStitch(
   config: StitchConfig,
   currentFilePath: string,
@@ -277,36 +354,7 @@ export async function runStitch(
       if (content == null) throw new Error(`Could not read file: ${file.source}`);
       if (content === '') throw new Error(`File is empty (no requests): ${file.source}`);
 
-      let docJson = parseMarkdown(content, schema);
-      if (!docJson?.content) throw new Error(`Failed to parse void file: ${file.source}`);
-
-      try {
-        docJson = await expandLinkedFilesForStitch(docJson, allVoidFilesByPath, schema, parseMarkdown);
-      } catch (err) {
-        console.warn('[voiden-stitch] Failed to expand linked files for', file.relativePath, err);
-      }
-
-      try {
-        docJson = await expandLinkedBlocksForStitch(docJson, file.source, allVoidFilesByPath, schema, parseMarkdown);
-      } catch (err) {
-        console.warn('[voiden-stitch] Failed to expand linked blocks for', file.relativePath, err);
-      }
-
-      try {
-        docJson = await injectInheritedBlocksForStitch(docJson, file.source, projectPath, parseMarkdown, schema);
-      } catch (err) {
-        console.warn('[voiden-stitch] Failed to inject inherited blocks for', file.relativePath, err);
-      }
-
-      // Mirror VoidenEditor.tsx's sanitizeDoc: ProseMirror hard-rejects any text
-      // node whose text is empty/whitespace-only ("Empty text nodes are not
-      // allowed"), and TipTap responds to that by silently discarding the whole
-      // document and falling back to a blank one — not just the offending node.
-      // The live editor always sanitizes parsed markdown before loading it for
-      // exactly this reason; this headless editor didn't, so any file whose
-      // markdown produced one blank text node anywhere lost its entire content
-      // (every request in it) without any visible error.
-      docJson = sanitizeDoc(docJson);
+      const docJson = await prepareDoc(content, file, { filesByPath: allVoidFilesByPath, projectPath, schema, parseMarkdown });
 
       const headlessEditor = new Editor({ extensions: allExtensions, content: docJson });
 
