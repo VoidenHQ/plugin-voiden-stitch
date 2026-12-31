@@ -9,10 +9,11 @@
 import { mergeAttributes, Node, NodeViewProps } from '@tiptap/core';
 import { ReactNodeViewRenderer } from '@tiptap/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Plus, X, ChevronDown, ChevronRight, Folder, FolderOpen, Loader, History } from 'lucide-react';
+import { Play, Plus, X, ChevronDown, ChevronRight, Folder, FolderOpen, Loader, History, FileDown } from 'lucide-react';
 import type { StitchConfig } from '../lib/types';
 import { stitchStore } from '../lib/stitchStore';
 import { runStitch, discoverFiles } from '../lib/stitchEngine';
+import { exportStitchToArazzo, type ExportResult } from '../lib/arazzo';
 
 // Lazy-loaded accessor for the current file path
 let getFilePath: (() => string | null) | null = null;
@@ -40,6 +41,7 @@ export function createStitchNode(
   useActiveEnv: () => Record<string, string> | undefined,
   useEnvs: () => { data?: { activeEnv: string | null; data: Record<string, Record<string, string>>; displayNames: Record<string, string> } },
   openResultsTab: () => void,
+  showToast: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void,
 ) {
   const StitchNodeView = (props: NodeViewProps) => {
     const { node, updateAttributes, editor } = props;
@@ -324,6 +326,24 @@ export function createStitchNode(
         abortRef.current = null;
       }
     }, [include, exclude, stopOnFailure, delayBetweenFiles, isolateFiles, environment, dataSource, fileOrder, parallel, editor, activeEnv, envData, scenarios]);
+
+    // Export the matched requests as an Arazzo file
+    const [isExporting, setIsExporting] = useState(false);
+    const [exported, setExported] = useState<ExportResult | null>(null);
+    const handleExport = async () => {
+      setIsExporting(true);
+      setExported(null);
+      try {
+        const config: StitchConfig = { include, exclude, stopOnFailure, delayBetweenFiles, isolateFiles, environment, dataSource, scenarios: JSON.stringify(scenarios), fileOrder, parallel };
+        const result = await exportStitchToArazzo(config, await getCurrentFilePath(), environment ? envData?.data[environment] : activeEnv);
+        setExported(result);
+        showToast(`Exported ${result.steps} step${result.steps === 1 ? '' : 's'} to ${result.files[0]}`, result.notes.length ? 'warning' : 'success');
+      } catch (err: any) {
+        showToast(err?.message ?? String(err), 'error');
+      } finally {
+        setIsExporting(false);
+      }
+    };
 
     const handleCancel = useCallback(() => {
       if (!runningRef.current) return;
@@ -766,6 +786,17 @@ export function createStitchNode(
                 )}
               </button>
 
+              <div className="flex items-center gap-1">
+              <button
+                onClick={handleExport}
+                disabled={isExporting || !matchedCount}
+                className="p-1.5 rounded text-comment hover:text-text hover:bg-active transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                title="Export as an Arazzo workflow"
+                aria-label="Export as an Arazzo workflow"
+                style={{ cursor: isExporting || !matchedCount ? 'not-allowed' : 'pointer' }}
+              >
+                {isExporting ? <Loader className="animate-spin" size={16} /> : <FileDown size={16} />}
+              </button>
               <button
                 onMouseDown={(e) => {
                   // Prevent TipTap from moving cursor / triggering selection
@@ -791,7 +822,35 @@ export function createStitchNode(
               >
                 {isRunning ? <Loader className="animate-spin" size={16} /> : <Play size={16} />}
               </button>
+              </div>
             </div>
+
+            {exported && (
+              <div role="status" className="border border-border rounded-md bg-editor p-2 text-[11px] text-comment space-y-1">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-text">Saved next to this file: {exported.files.join(', ')}</span>
+                  <button
+                    onClick={() => setExported(null)}
+                    className="text-comment hover:text-text transition-colors p-0.5 rounded shrink-0"
+                    title="Close"
+                    aria-label="Close"
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                {exported.notes.length > 0 && (
+                  <>
+                    <div>These parts were not converted, or work differently:</div>
+                    <ul className="list-disc list-inside max-h-40 overflow-y-auto space-y-0.5 select-text">
+                      {exported.notes.map((n, i) => (
+                        <li key={i}>{n.where && <strong>{n.where}: </strong>}{n.message.replace(/`/g, '')}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Matched files preview with drag-to-reorder */}
             {showFiles && matchedFiles.length > 0 && (
